@@ -16,7 +16,7 @@
 | 🟢 vert | Implémenté et en test. |
 | 🔵 bleu | En route, et au-delà (intégré, publié, proposé). |
 
-État au 4 décembre 2026 : aucune entrée 🟢 ni 🔵. Aucun code n'a été écrit.
+État au 4 décembre 2026 : aucune entrée 🟢 ni 🔵. Le code P2MR de la branche `pq` compile, mais ses tests n'ont pas encore passé.
 
 ## Le problème en deux phrases
 
@@ -102,9 +102,11 @@ La première étape de l'étude est de trouver les failles ; les solutions vienn
 | 2 | Clé publique révélée au moment de la dépense, pour tous les types de sortie | vol pendant l'attente en mempool | I5, F1 |
 | 3 | Aucun moyen de retirer la clé d'une sortie Taproot existante | migration forcée vers un nouveau type de sortie | F3 |
 | 4 | Aucune signature post-quantique ne tient dans un script (520 octets) | pas de solution déployable sans soft fork | F9 |
-| 5 | Dérivation BIP-32 et clés publiques étendues (xpub) | une xpub exposée livre toutes les clés filles | I5, F5 |
-| 6 | Échange de clés du transport BIP-324 | perte de confidentialité du trafic enregistré | I4 |
-| 7 | HASH160 à 160 bits, MuHash3072 | à évaluer | I6 |
+| 5 | Sorties Taproot « script seul » fondées sur un point sans logarithme discret connu | la dépense par clé redevient possible | F19 |
+| 6 | Dérivation BIP-32 et clés publiques étendues (xpub) | une xpub exposée livre toutes les clés filles | I5, F5 |
+| 7 | Fuites de clés hors chaîne : messages signés, PSBT, fichier de portefeuille chiffré | des fonds « hachés » passent en exposition longue sans trace | F20, F21, F22 |
+| 8 | Échange de clés du transport BIP-324 | perte de confidentialité du trafic enregistré | I4 |
+| 9 | HASH160 à 160 bits, MuHash3072 | à évaluer | I6 |
 
 Solide en l'état : le chiffrement du portefeuille (I3), SHA-256, SHA-512, ChaCha20-Poly1305.
 
@@ -140,9 +142,56 @@ Impact : on ne peut pas « désactiver la clé » d'une sortie P2TR existante sa
 
 Le transport BIP-324 est maintenant étudié en I4. Restent à lire : `ecdh` hors transport, `musig` et `silentpayments`.
 
-### 🔴 F5. Le wallet dérive ses clés par arithmétique sur la courbe
+### 🟡 F5. Le wallet dérive ses clés par arithmétique sur la courbe
 
-BIP-32 non durci additionne des points de la courbe. Les schémas post-quantiques n'ont pas d'équivalent direct pour la dérivation publique (xpub). Je n'ai pas encore lu `src/wallet` ni `src/script/descriptor.cpp` : l'impact sur les descripteurs, PSBT et les wallets en lecture seule reste à mesurer.
+La dérivation BIP-32 non durcie est une addition sur la courbe : `secp256k1_ec_pubkey_tweak_add` côté public (`src/pubkey.cpp:341-355`), `secp256k1_ec_seckey_tweak_add` côté privé (`src/key.cpp:294-308`). Les descripteurs s'appuient dessus (`BIP32PubkeyProvider`, `src/script/descriptor.cpp:452-535`).
+
+Impact : une clé publique étendue (xpub) cassée par Shor donne la clé privée étendue, donc toutes les clés filles non durcies. Les schémas post-quantiques n'ont pas d'équivalent direct de la dérivation publique : les portefeuilles en lecture seule et les multisignatures à base de xpub n'ont pas de remplaçant immédiat.
+
+### 🟡 F19. Les sorties Taproot « script seul » ne sont pas protégées
+
+Pour interdire la dépense par clé, BIP-341 recommande d'utiliser comme clé interne un point dont personne ne connaît le logarithme discret, `NUMS_H` (`src/pubkey.cpp:189-195`). Cette garantie est une hypothèse de logarithme discret.
+
+Impact : un ordinateur quantique calcule directement la clé privée de la clé de sortie, quelle que soit la clé interne. Les sorties Taproot conçues pour n'être dépensables que par script (coffres, contrats) redeviennent dépensables par clé. C'est un cas particulier de F2, mais il casse une propriété que leurs auteurs croyaient acquise.
+
+### 🟡 F20. Signer un message révèle la clé publique
+
+`signmessage` produit une signature ECDSA récupérable (`CKey::SignCompact`, `src/key.cpp:251`), et la vérification retrouve la clé publique à partir de la signature (`CPubKey::RecoverCompact`, `src/pubkey.cpp:300`, appelé en `src/common/signmessage.cpp:49`).
+
+Impact : toute preuve de propriété d'adresse publiée hors chaîne expose la clé d'une adresse pourtant hachée. Les fonds passent en exposition longue sans qu'aucune transaction ne le montre.
+
+### 🟡 F21. Le portefeuille chiffré laisse les clés publiques en clair
+
+Lors du chiffrement, seule la clé privée est chiffrée ; la clé publique est écrite à côté en clair (`WriteCryptedDescriptorKey(GetID(), pubkey, crypted_secret)`, `src/wallet/scriptpubkeyman.cpp:1012-1020`). Les descripteurs, avec leurs xpub, sont eux aussi stockés en clair (`WriteDescriptor`, `src/wallet/scriptpubkeyman.cpp:874`).
+
+Impact : aujourd'hui, un fichier de portefeuille chiffré volé ne livre que la vie privée. Face au quantique, il livre les fonds, sans la phrase de passe (voir I3 et F5).
+
+### 🟡 F22. PSBT transporte les clés publiques et les xpub
+
+Le format prévoit des champs pour les xpub globales, les chemins de dérivation et la clé interne Taproot (`PSBT_GLOBAL_XPUB`, `PSBT_IN_BIP32_DERIVATION`, `PSBT_IN_TAP_INTERNAL_KEY`, `src/psbt.h:37`, `:53`, `:69`).
+
+Impact : chaque PSBT échangé avec un cosignataire, un coordinateur ou un service est une fuite de clés avant toute diffusion de la transaction.
+
+### 🟡 F23. Types de sortie : quand la clé publique devient visible
+
+Classement tiré de `Solver` (`src/script/solver.cpp:140-204`) :
+
+| Type de sortie | Clé visible | Exposition |
+|---|---|---|
+| P2PK | dès la création | longue |
+| Multisig nu | dès la création | longue |
+| P2TR | dès la création (le programme est la clé) | longue |
+| P2PKH, P2WPKH | à la dépense | courte, longue si l'adresse est réutilisée |
+| P2SH, P2WSH | à la dépense (clés dans le script révélé) | courte, longue si réutilisée |
+| P2MR (BIP-360) | à la dépense | courte |
+
+Point rassurant : le portefeuille de Bitcoin Core crée par défaut des adresses P2WPKH (`DEFAULT_ADDRESS_TYPE{OutputType::BECH32}`, `src/wallet/wallet.h:156`). Point faible : l'évitement de la réutilisation d'adresse est une option (`WALLET_FLAG_AVOID_REUSE`, `src/wallet/receive.cpp:248`), pas un défaut.
+
+### 🟡 F24. Signet : les blocs sont autorisés par signature
+
+Sur signet, la validité d'un bloc dépend d'une signature contre un script de défi (`-signetchallenge`, `src/chainparams.cpp:105`).
+
+Impact : un attaquant quantique peut forger des blocs signet. Réseau de test uniquement, sans valeur en jeu ; à noter pour mémoire.
 
 ---
 
@@ -261,7 +310,44 @@ Impact : un portefeuille qui migrerait un script P2TR à feuille unique vers P2M
 
 ---
 
-## 6. Pistes de travail
+## 6. Algorithmes actuels contre algorithmes post-quantiques
+
+Tailles en octets. Les temps de vérification viennent d'une seule étude sur une seule machine (arXiv 2611.34229) : ils donnent un ordre de grandeur, pas une mesure de référence.
+
+### 🟡 A1. Tableau comparatif
+
+| Schéma | Statut (décembre 2026) | Clé publique | Signature | Vérification | Hypothèse de sécurité |
+|---|---|---|---|---|---|
+| ECDSA secp256k1 | en service | 33 | ~71 | ~33 µs | logarithme discret, cassé par Shor |
+| Schnorr BIP-340 | en service | 32 | 64 | non mesuré dans l'étude | idem |
+| ML-DSA-44 | norme finale, FIPS 204 | 1 312 | 2 420 | ~46 µs | réseaux euclidiens |
+| SLH-DSA-128s | norme finale, FIPS 205 | 32 | 7 856 | ~300 µs | fonctions de hachage seules |
+| FN-DSA-512 (Falcon) | FIPS 206 non publié, sans date confirmée | 897 | 666 | ~30 µs | réseaux euclidiens ; signature à arithmétique flottante |
+| SHRINCS | brouillon sur bitcoin-dev (26 août 2026) | à confirmer | 324 à 5 777 selon le mode et la source | non trouvé | fonctions de hachage seules, avec état à conserver |
+| SQIsign | candidat NIST, 3ᵉ tour | plus petite somme clé + signature des candidats | | lente | isogénies, hypothèse jeune |
+
+### 🟡 A2. Ce que la comparaison montre
+
+- **La vitesse de vérification n'est pas l'obstacle.** ML-DSA et FN-DSA vérifient dans le même ordre de grandeur qu'ECDSA. Seul SLH-DSA est nettement plus lent, d'un facteur proche de 10.
+- **L'obstacle est la taille** : de 10 fois (FN-DSA) à plus de 120 fois (SLH-DSA-128s) celle d'une signature Schnorr. Voir F9 et F12.
+- **Le terrain bouge encore.** Neuf candidats sont entrés au 3ᵉ tour du NIST en mai 2026 (FAEST, HAWK, MAYO, MQOM, QR-UOV, SDitH, SNOVA, SQIsign, UOV) ; HAWK, à base de réseaux, a été retiré en 2026 après une attaque. Plusieurs schémas multivariés ont été attaqués au 2ᵉ tour.
+- **Le hachage seul est l'hypothèse la plus conservatrice**, puisque Bitcoin la fait déjà pour tout le reste. C'est la voie de SLH-DSA et de SHRINCS.
+
+### 🔴 A3. Risques propres à chaque famille, à vérifier
+
+- **Schémas à état (SHRINCS en mode compact)** : réutiliser une clé à usage unique casse la sécurité. Une sauvegarde restaurée ou deux appareils partageant une graine suffisent. Risque opérationnel majeur pour un portefeuille.
+- **FN-DSA** : la signature repose sur un échantillonnage gaussien en virgule flottante, difficile à rendre constant en temps et identique entre matériels. La vérification, seule à entrer dans le consensus, est en arithmétique entière.
+- **Réseaux euclidiens en général** : hypothèses plus récentes que le hachage ; le retrait de HAWK rappelle que la marge est moins bien connue.
+
+### Incertitudes de cette section
+
+- Les tailles de SHRINCS divergent selon les sources. Il faut lire le brouillon lui-même.
+- Les jeux de paramètres réduits de SLH-DSA (moins de signatures par clé, signatures plus courtes) n'ont pas été retrouvés.
+- Aucun temps de vérification n'a été mesuré par nous. Une mesure sur une même machine, avec libsecp256k1 d'un côté et une bibliothèque post-quantique de l'autre, reste à faire.
+
+---
+
+## 7. Pistes de travail
 
 ### 🔴 P1. Implémenter P2MR sur une branche du clone
 
@@ -296,3 +382,10 @@ L'algorithme de Grover réduit la résistance à la préimage de moitié en bits
 - Tailles des clés et signatures post-quantiques (source secondaire) : https://guptadeepak.com/post-quantum-key-and-signature-sizes/
 - Comparaison ML-DSA et alternatives : https://blog.cloudflare.com/ml-dsa-will-have-to-do/
 - État de FIPS 206 : https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/1HXzjlMUU6Y
+- FIPS 206, suivi de statut : https://fieldguide.lamarrlabs.com/FIPS-206-(FN-DSA)
+- NIST, candidats au 3ᵉ tour des signatures additionnelles : https://postquantum.com/security-pqc/nist-third-round-pqc-signatures/
+- 3ᵉ tour et retrait de HAWK : https://quantumsequrity.com/blog/nist-signature-onramp
+- Blockstream, OP_CHECKSHRINCS : https://blog.blockstream.com/op_checkshrincs-a-hash-based-signature-opcode-for-post-quantum-bitcoin/
+- SHRINCS, analyse : https://postquantum.com/security-pqc/shrincs-op-checkshrincs-bitcoin-pqc/
+- Mesures de vérification et de taille pour blockchains : https://arxiv.org/pdf/2611.34229
+- Signatures post-quantiques spécifiques aux blockchains : https://arxiv.org/pdf/2609.24689
