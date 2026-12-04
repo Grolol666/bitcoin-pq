@@ -2,6 +2,8 @@
 
 Étude personnelle, indépendante de Bitcoin Core. Rien ici n'est une proposition officielle.
 
+**Objectif de cette première phase** : trouver les failles. Les solutions viennent après.
+
 **Code étudié** : `bitcoin/bitcoin` au commit `52562c9546dc` (4 décembre 2026), cloné dans `.scratch/bitcoin`. Les références `fichier:ligne` pointent vers ce commit.
 **BIP lus** : `bitcoin/bips`, cloné dans `.scratch/bips` (BIP-360 v0.12.1, BIP-361).
 
@@ -27,7 +29,90 @@ Deux fenêtres d'attaque, reprises du vocabulaire de BIP-360 :
 
 ---
 
-## 1. Où vit la cryptographie vulnérable
+## 1. Récupération du code et inventaire cryptographique
+
+### 🟡 I1. Le code est récupéré et versionné
+
+- Source : `bitcoin/bitcoin`, cloné en entier dans `.scratch/bitcoin`, commit `52562c9546dc` du 4 décembre 2026.
+- Fork public de travail : `Grolol666/bitcoin`, branche `pq`.
+- Les BIP sont lus dans un clone de `bitcoin/bips` (`.scratch/bips`), pas de mémoire.
+
+### 🟡 I2. Bitcoin ne chiffre pas les transactions
+
+Point de départ à ne pas manquer : la sécurité des fonds ne repose sur aucun chiffrement. Elle repose sur des **signatures** (prouver qu'on a le droit de dépenser) et des **fonctions de hachage** (engager des données, chaîner les blocs). Le chiffrement et le déchiffrement n'apparaissent qu'à deux endroits, tous deux hors consensus : le portefeuille (I3) et le transport réseau (I4).
+
+### 🟡 I3. Chiffrement du portefeuille : AES-256-CBC, clé dérivée par SHA-512
+
+- Chiffrement et déchiffrement : `AES256CBCEncrypt` et `AES256CBCDecrypt` (`src/wallet/crypter.cpp:85` et `:102`), implémentés dans `src/crypto/aes.h` au-dessus de `ctaes`.
+- Dérivation de la clé depuis la phrase de passe : SHA-512 itéré, `BytesToKeySHA512AES` (`src/wallet/crypter.cpp:15-49`), 25 000 tours par défaut (`src/wallet/crypter.h:48`), sel de 8 octets, clé de 32 octets (`src/wallet/crypter.h:14-15`).
+
+Face au quantique : mécanisme entièrement symétrique. L'algorithme de Grover ramène AES-256 à environ 128 bits de sécurité, ce qui reste hors de portée. Le maillon faible est la phrase de passe, aujourd'hui comme demain. Pas de changement nécessaire à ce titre.
+
+À noter : ce chiffrement protège les clés privées *au repos*. Il ne protège pas les clés publiques, qu'un portefeuille stocke en clair et qui suffisent à un attaquant quantique.
+
+### 🟡 I4. Chiffrement du réseau pair à pair (BIP-324) : l'échange de clés est vulnérable
+
+- Échange de clés : Diffie-Hellman sur secp256k1 encodé en ElligatorSwift, `secp256k1_ellswift_xdh` (`src/key.cpp:336-342`).
+- Dérivation des clés de session : HKDF-HMAC-SHA256 (`src/bip324.cpp:45`).
+- Chiffrement authentifié des messages : ChaCha20-Poly1305 avec renouvellement de clé (`FSChaCha20Poly1305`, `src/bip324.h:35-36`, code dans `src/crypto/chacha20poly1305.h`).
+
+Face au quantique : ChaCha20-Poly1305 et HKDF tiennent. L'échange de clés, lui, tombe sous l'algorithme de Shor : un attaquant qui enregistre le trafic aujourd'hui pourra le déchiffrer plus tard. Cela touche la confidentialité (qui parle à qui, quelles transactions partent d'où), pas la validité des fonds. Une solution serait un échange hybride avec un mécanisme post-quantique comme ML-KEM ; à étudier, priorité basse. Remplace l'hypothèse F4.
+
+### 🟡 I5. Signatures : tout repose sur secp256k1
+
+| Usage | Appel | Emplacement |
+|---|---|---|
+| ECDSA, vérification | `secp256k1_ecdsa_verify` | `src/pubkey.cpp:297` |
+| Schnorr BIP-340, vérification | `secp256k1_schnorrsig_verify` | `src/pubkey.cpp:241` |
+| Engagement Taproot | `secp256k1_xonly_pubkey_tweak_add_check` | `src/pubkey.cpp:262` |
+| Récupération de clé (messages signés) | `secp256k1_ecdsa_recover` | `src/pubkey.cpp:310`, `src/key.cpp:267` |
+| MuSig2 (signature agrégée) | `secp256k1_musig_*` | `src/musig.cpp` |
+| Dérivation BIP-32 | HMAC-SHA512 puis addition sur la courbe | `src/hash.cpp:75`, `src/key.cpp:386` |
+
+Modules compilés dans `src/secp256k1/src/modules` : `ecdh`, `ellswift`, `extrakeys`, `musig`, `recovery`, `schnorrsig`, `silentpayments`.
+
+Face au quantique : tout ce tableau tombe sous l'algorithme de Shor. C'est le cœur du problème, détaillé à partir de la section 2.
+
+### 🟡 I6. Fonctions de hachage et autres outils
+
+| Outil | Rôle | Emplacement | Face au quantique |
+|---|---|---|---|
+| SHA-256 double | identifiants de transactions et de blocs, arbre de Merkle, preuve de travail | `src/hash.h:32`, `src/consensus/merkle.cpp:51`, `src/pow.cpp:140` | tient (Grover : préimage à ~128 bits) |
+| SHA-256 étiqueté | sighash et arbres Taproot | `src/script/interpreter.cpp` | tient |
+| HASH160 (RIPEMD-160 de SHA-256) | adresses P2PKH, P2SH, P2WPKH | `src/hash.h:57-67` | à examiner, 160 bits seulement (voir P6) |
+| SHA-1, RIPEMD-160 | opcodes historiques `OP_SHA1`, `OP_RIPEMD160` | `src/script/interpreter.cpp:1042` | SHA-1 est déjà cassé en collision, sans quantique |
+| SHA-512 | BIP-32, dérivation de la clé du portefeuille | `src/hash.cpp:75`, `src/wallet/crypter.cpp:26` | tient |
+| SHA3-256 | somme de contrôle des adresses Tor v3 | `src/netaddress.cpp:198` | sans enjeu de sécurité |
+| HMAC-SHA256 | authentification RPC et contrôle Tor | `src/httprpc.cpp:75`, `src/torcontrol.cpp:608` | tient |
+| SipHash | tables de hachage, identifiants courts des blocs compacts, filtres | `src/coins.h:241`, `src/blockencodings.h:91`, `src/blockfilter.cpp:28` | hors sujet : protection contre les collisions provoquées, pas un outil cryptographique fort |
+| MuHash3072 | empreinte de l'ensemble des UTXO | `src/kernel/coinstats.cpp:164`, `src/index/coinstatsindex.h:35` | 🔴 à étudier : sa sécurité s'appuie sur un problème de type logarithme discret |
+| ChaCha20 | générateur aléatoire interne | `src/crypto/chacha20.h` | tient |
+
+### 🔴 I7. Preuve de travail et Grover
+
+Grover donne en théorie une accélération quadratique sur la recherche d'un bloc. Ce n'est pas un vol de fonds mais un déséquilibre possible entre mineurs. Non étudié dans le code ; à chiffrer avant d'en dire plus.
+
+### Bilan : les failles face au quantique, par gravité
+
+La première étape de l'étude est de trouver les failles ; les solutions viennent ensuite. Classement actuel :
+
+| Rang | Faille | Conséquence | Constat |
+|---|---|---|---|
+| 1 | Clés publiques déjà visibles sur la chaîne (P2PK, P2TR, adresses réutilisées) | vol des fonds, sans limite de temps pour l'attaquant | I5, F2 |
+| 2 | Clé publique révélée au moment de la dépense, pour tous les types de sortie | vol pendant l'attente en mempool | I5, F1 |
+| 3 | Aucun moyen de retirer la clé d'une sortie Taproot existante | migration forcée vers un nouveau type de sortie | F3 |
+| 4 | Aucune signature post-quantique ne tient dans un script (520 octets) | pas de solution déployable sans soft fork | F9 |
+| 5 | Dérivation BIP-32 et clés publiques étendues (xpub) | une xpub exposée livre toutes les clés filles | I5, F5 |
+| 6 | Échange de clés du transport BIP-324 | perte de confidentialité du trafic enregistré | I4 |
+| 7 | HASH160 à 160 bits, MuHash3072 | à évaluer | I6 |
+
+Solide en l'état : le chiffrement du portefeuille (I3), SHA-256, SHA-512, ChaCha20-Poly1305.
+
+Failles de spécification trouvées en codant, distinctes du quantique lui-même : F15 (précalcul du sighash oublié par BIP-360), F16 (vecteurs « PQC » dépensables par tous), F17 (fonds envoyés vers `bc1z` avant activation), F18 (arbre de profondeur zéro).
+
+---
+
+## 2. Où vit la cryptographie vulnérable
 
 ### 🟡 F1. Tout passe par deux appels à libsecp256k1
 
@@ -53,7 +138,7 @@ Impact : on ne peut pas « désactiver la clé » d'une sortie P2TR existante sa
 
 `src/secp256k1/include` contient aussi les modules `ecdh`, `ellswift`, `musig` et `recovery`. Le transport chiffré BIP-324 (`src/bip324.h`) négocie ses clés par ElligatorSwift, puis chiffre en ChaCha20-Poly1305.
 
-Hypothèse à vérifier : un attaquant quantique qui enregistre le trafic pourrait le déchiffrer plus tard. Cela touche la confidentialité du réseau, pas les fonds. Priorité basse.
+Le transport BIP-324 est maintenant étudié en I4. Restent à lire : `ecdh` hors transport, `musig` et `silentpayments`.
 
 ### 🔴 F5. Le wallet dérive ses clés par arithmétique sur la courbe
 
@@ -61,7 +146,7 @@ BIP-32 non durci additionne des points de la courbe. Les schémas post-quantique
 
 ---
 
-## 2. Les points d'extension déjà prévus dans le code
+## 3. Les points d'extension déjà prévus dans le code
 
 ### 🟡 F6. Un nouveau type de sortie est possible en soft fork
 
@@ -83,7 +168,7 @@ Impact : c'est la voie que BIP-360 désigne pour de futurs opcodes de signature 
 
 ---
 
-## 3. Les obstacles mesurés
+## 4. Les obstacles mesurés
 
 ### 🟡 F9. La limite de 520 octets par élément bloque toutes les signatures post-quantiques
 
@@ -127,7 +212,7 @@ Impact : c'est le vrai coût de la transition. Sans changement du poids des tém
 
 ---
 
-## 4. Les propositions existantes
+## 5. Les propositions existantes
 
 ### 🟡 F13. BIP-360, Pay-to-Merkle-Root (P2MR)
 
@@ -176,7 +261,7 @@ Impact : un portefeuille qui migrerait un script P2TR à feuille unique vers P2M
 
 ---
 
-## 5. Pistes de travail
+## 6. Pistes de travail
 
 ### 🔴 P1. Implémenter P2MR sur une branche du clone
 
