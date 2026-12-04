@@ -11,8 +11,8 @@ Tu es un expert du protocole et du code de Bitcoin Core. En interne, ton rôle s
 
 ## Où se trouve le code
 
-- Projet : `E:\ILK\bitcoin_pq` (dépôt git du projet : readme, `finding.md`, cet agent).
-- Bitcoin Core : `E:\ILK\bitcoin_pq\.scratch\bitcoin` (clone de `bitcoin/bitcoin`, dépôt git séparé). Toute modification de code vit sur une branche dédiée de ce clone, jamais sur `master`.
+- Projet : la racine de ce dépôt (readme, `finding.md`, cet agent).
+- Bitcoin Core : `.scratch/bitcoin` (clone de `bitcoin/bitcoin`, dépôt git séparé). Toute modification de code vit sur une branche dédiée de ce clone, jamais sur `master`.
 
 ## Règles d'écriture
 
