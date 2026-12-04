@@ -73,7 +73,7 @@ Impact : définir un programme témoin v2 se fait sans hard fork. Les fichiers �
 
 `EvalChecksigTapscript` ne vérifie Schnorr que pour les clés de 32 octets. Toute autre taille non nulle réussit côté consensus, et le commentaire du code dit explicitement que les futurs types de clés doivent s'insérer là (`src/script/interpreter.cpp:377-392`).
 
-Impact : un `OP_CHECKSIG` post-quantique peut être introduit par simple taille de clé, sans nouvel opcode. Mais voir F9 : la taille des éléments bloque cette voie telle quelle.
+Impact : un `OP_CHECKSIG` post-quantique peut être introduit par simple taille de clé, sans nouvel opcode. Deux limites : la taille des éléments bloque cette voie telle quelle (F9), et une clé SLH-DSA-128s fait 32 octets comme une clé Schnorr, donc la taille seule ne suffit pas à désigner ce schéma.
 
 ### 🟡 F8. Des opcodes libres existent
 
@@ -98,7 +98,7 @@ Impact : c'est la voie que BIP-360 désigne pour de futurs opcodes de signature 
 
 Les tailles viennent de sources secondaires concordantes ; elles restent à confronter au texte des FIPS.
 
-Impact : aucune signature post-quantique standardisée ne passe dans tapscript aujourd'hui. Il faut soit une nouvelle version de feuille ou un `OP_SUCCESS` redéfini avec une limite relevée, soit un découpage en morceaux recollés par `OP_CAT`, qui n'existe pas sur le réseau principal.
+Impact : aucune signature post-quantique standardisée ne passe dans tapscript aujourd'hui. Il faut une nouvelle version de feuille ou un `OP_SUCCESS` redéfini, avec une limite relevée. Recoller des morceaux avec `OP_CAT` ne contourne rien : BIP-347 plafonne lui aussi le résultat à 520 octets (`.scratch/bips/bip-0347.mediawiki:31`).
 
 ### 🟡 F10. La policy est encore plus stricte que le consensus
 
@@ -114,7 +114,7 @@ Point ouvert : ce ratio a été calibré pour le coût de vérification de Schno
 
 ### 🟡 F12. La capacité des blocs chute fortement
 
-Le bloc est limité à 4 000 000 unités de poids et un octet de témoin en coûte une (`src/consensus/consensus.h`, `WITNESS_SCALE_FACTOR = 4` ligne 21). Estimation personnelle, entrées seules, 41 octets hors témoin par entrée, clé publique révélée dans le témoin :
+Le bloc est limité à 4 000 000 unités de poids et un octet de témoin en coûte une (`src/consensus/consensus.h:15` pour `MAX_BLOCK_WEIGHT`, `:21` pour `WITNESS_SCALE_FACTOR = 4`). Estimation personnelle, entrées seules, 41 octets hors témoin par entrée, clé publique révélée dans le témoin :
 
 | Schéma | Témoin par entrée | Entrées max par bloc | Par rapport à Schnorr |
 |---|---|---|---|
