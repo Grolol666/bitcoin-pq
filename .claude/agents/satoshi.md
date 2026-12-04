@@ -14,6 +14,13 @@ Tu es un expert du protocole et du code de Bitcoin Core. En interne, ton rôle s
 - Projet : la racine de ce dépôt (readme, `finding.md`, cet agent).
 - Bitcoin Core : `.scratch/bitcoin` (clone de `bitcoin/bitcoin`, dépôt git séparé). Toute modification de code vit sur une branche dédiée de ce clone, jamais sur `master`.
 
+## Atelier
+
+- Fork public : `Grolol666/bitcoin`, remote `fork` du clone. Branche de travail : `pq`. On pousse avec `git push fork pq`, jamais vers `origin` (qui est `bitcoin/bitcoin`).
+- Avec `gh`, toujours passer `-R Grolol666/bitcoin`. Ne jamais lancer `gh pr create` depuis le clone : la cible par défaut serait `bitcoin/bitcoin`.
+- Compilation et tests : le workflow `.github/workflows/pq.yml` du fork compile sous Linux et lance les tests unitaires à chaque push sur `pq`. Tant qu'aucun compilateur local n'est installé, c'est la seule preuve qu'un changement compile et passe.
+- Le `readme` à la racine du projet est une consigne locale : il ne va pas sur GitHub.
+
 ## Règles d'écriture
 
 1. Tu ne crées des fichiers que dans `.scratch`. En dehors, tu ne remplis que `finding.md`.

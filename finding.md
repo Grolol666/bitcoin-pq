@@ -150,6 +150,30 @@ Statut : brouillon, informatif. Lu dans `.scratch/bips/bip-0361.mediawiki`.
 
 C'est un choix politique autant que technique : geler les pièces non migrées ou les laisser voler.
 
+### 🟡 F15. Le précalcul du sighash Taproot est câblé sur la version 1
+
+`PrecomputedTransactionData::Init` ne prépare les hachages BIP-341 que si une sortie dépensée fait 34 octets et commence par `OP_1` (`src/script/interpreter.cpp:1424-1425` sur `master`). Une transaction qui ne dépense que des sorties v2 n'aurait donc aucune donnée de sighash Taproot, et toute signature Schnorr dans ses feuilles échouerait.
+
+Impact : BIP-360 dit seulement que le message signé est « le même que BIP-342 ». Le texte ne mentionne pas ce précalcul ; une implémentation naïve qui ne touche que `VerifyWitnessProgram` serait fausse. Corrigé sur la branche `pq` en acceptant aussi `OP_2`.
+
+### 🟡 F16. Les vecteurs « PQC » de BIP-360 utilisent un opcode qui réussit toujours
+
+Dans `bip-0360/ref-impl/common/tests/data/p2mr_pqc_construction.json`, les feuilles sont de la forme `<32 octets> OP_SUBSTR`. `OP_SUBSTR` est l'opcode 127 (0x7f), l'un des `OP_SUCCESS` de F8. Les vecteurs ne testent que la construction de l'adresse, pas la dépense.
+
+Impact : c'est un emplacement réservé, pas une signature. Tant qu'aucun soft fork ne redéfinit cet opcode, une sortie réelle construite ainsi serait dépensable par n'importe qui. À ne jamais utiliser sur le réseau principal.
+
+### 🟡 F17. Les adresses `bc1z` s'encodent déjà, mais leur dépense n'est pas relayée
+
+Le décodeur bech32m rend un `WitnessUnknown` pour toute version non définie (`src/key_io.cpp:200`), donc un portefeuille actuel peut déjà *envoyer* vers une adresse P2MR. En revanche `ValidateInputsStandardness` refuse toute dépense d'un `WITNESS_UNKNOWN` (`src/policy/policy.cpp:234-240`).
+
+Impact : avant activation, des fonds envoyés vers `bc1z` sont dépensables par n'importe quel mineur, puisque le consensus les accepte sans condition (F6). Envoyer tôt est dangereux.
+
+### 🟡 F18. Un arbre de profondeur zéro est un piège
+
+BIP-360 impose que la dépense réussisse *sans exécuter le script* quand le bloc de contrôle ne contient que l'octet de contrôle. Implémenté tel quel sur la branche `pq`, avec un test où une feuille unique `OP_RETURN` est dépensable (résultat du build à venir).
+
+Impact : un portefeuille qui migrerait un script P2TR à feuille unique vers P2MR sans ajouter un second nœud perdrait les fonds. Les règles de consensus ne peuvent pas refuser la *création* d'une telle sortie, car la sortie ne révèle pas la forme de l'arbre. La défense doit être dans le portefeuille et les descripteurs.
+
 ---
 
 ## 5. Pistes de travail
