@@ -1,47 +1,47 @@
 # bitcoin-pq
 
-Étude sur la façon de rendre Bitcoin résistant aux ordinateurs quantiques, à partir du code de Bitcoin Core.
+A study of how to make Bitcoin resistant to quantum computers, working from the Bitcoin Core source code.
 
-Projet personnel et indépendant. Il n'est affilié ni à Bitcoin Core ni aux auteurs des BIP cités, et rien ici n'est une proposition officielle. Le code est expérimental : ne l'utilisez pas avec de vrais fonds.
+This is a personal, independent project. It is not affiliated with Bitcoin Core or with the authors of the BIPs it cites, and nothing here is an official proposal. The code is experimental: do not use it with real funds. If the code proves sound, we will submit it to the community for review.
 
-## Le problème
+## The problem
 
-Bitcoin autorise les dépenses avec des signatures ECDSA et Schnorr sur la courbe secp256k1. Un ordinateur quantique assez grand, avec l'algorithme de Shor, retrouverait la clé privée à partir de la clé publique. Toute pièce dont la clé publique est visible sur la chaîne deviendrait volable.
+Bitcoin authorizes spends with ECDSA and Schnorr signatures over the secp256k1 curve. A large enough quantum computer running Shor's algorithm could recover a private key from its public key. Any coin whose public key is visible on chain would then be open to theft.
 
-## Ce que contient ce dépôt
+## What this repository contains
 
-| Fichier | Rôle |
+| File | Purpose |
 |---|---|
-| [`finding.md`](finding.md) | Les constats et les pistes, chacun avec sa couleur d'avancement et, quand le code a été lu, le fichier et la ligne concernés. |
-| [`.claude/agents/satoshi.md`](.claude/agents/satoshi.md) | La définition de l'agent Claude Code utilisé pour l'étude : son périmètre et ses règles de travail. |
+| [`finding.md`](finding.md) | The findings and leads, each with a progress colour and, where the code was read, the file and line concerned. Written in French. |
+| [`.claude/agents/satoshi.md`](.claude/agents/satoshi.md) | The definition of the Claude Code agent used for the study: its scope and working rules. |
 
-Le code ne vit pas ici, mais sur un fork de Bitcoin Core :
+The code does not live here. It is on a fork of Bitcoin Core:
 
-- **Fork** : [Grolol666/bitcoin](https://github.com/Grolol666/bitcoin), branche [`pq`](https://github.com/Grolol666/bitcoin/tree/pq)
-- **Build et tests** : [workflow PQ](https://github.com/Grolol666/bitcoin/actions/workflows/pq.yml), qui compile sous Linux et lance les tests unitaires à chaque push
+- **Fork**: [Grolol666/bitcoin](https://github.com/Grolol666/bitcoin), branch [`pq`](https://github.com/Grolol666/bitcoin/tree/pq)
+- **Build and tests**: the [PQ workflow](https://github.com/Grolol666/bitcoin/actions/workflows/pq.yml), which builds on Linux and runs the unit tests on every push
 
-## Les couleurs de `finding.md`
+## The colours in `finding.md`
 
-| Couleur | Sens |
+| Colour | Meaning |
 |---|---|
-| 🔴 rouge | Idée, théorie. Pas encore vérifiée dans le code. |
-| 🟡 jaune | Impact étudié : le code concerné a été lu, les lignes sont citées. |
-| 🟢 vert | Implémenté et en test. |
-| 🔵 bleu | En route, et au-delà (intégré, publié, proposé). |
+| 🔴 red | Idea or theory. Not yet checked against the code. |
+| 🟡 yellow | Impact studied: the relevant code was read and the lines are cited. |
+| 🟢 green | Implemented and under test. |
+| 🔵 blue | On its way, and beyond (merged, published, proposed). |
 
-Une entrée ne change de couleur que lorsque la preuve existe.
+An entry only changes colour once the evidence exists.
 
-## Où en est l'étude
+## Where the study stands
 
-- **Lecture du code** : les points où Bitcoin Core dépend de la courbe elliptique sont localisés, ainsi que les mécanismes d'extension déjà prévus (nouvelles versions de témoin, nouveaux types de clés tapscript, opcodes `OP_SUCCESS`).
-- **Obstacles mesurés** : la limite de 520 octets par élément de script bloque toutes les signatures post-quantiques standardisées, et leur taille diviserait la capacité des blocs par un facteur de l'ordre de 7 à 35 selon le schéma.
-- **Premier code** : la validation Pay-to-Merkle-Root de [BIP-360](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki) est écrite sur la branche `pq`, derrière un drapeau de script qui n'est activé nulle part, avec des tests tirés des vecteurs du BIP. L'état du build fait foi : voir le workflow ci-dessus.
-- **Pas encore fait** : aucune signature post-quantique n'est implémentée. Les règles de relais, l'activation et le portefeuille ne sont pas traités.
+- **Code reading**: the places where Bitcoin Core depends on the elliptic curve are located, along with the extension mechanisms already in place (new witness versions, new tapscript public key types, `OP_SUCCESS` opcodes).
+- **Measured obstacles**: the 520-byte limit on script elements blocks every standardized post-quantum signature, and their size would cut block capacity by a factor of roughly 7 to 35, depending on the scheme.
+- **First code**: Pay-to-Merkle-Root validation from [BIP-360](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki) is written on the `pq` branch, behind a script flag that is not enabled anywhere, with tests taken from the BIP's vectors. The build status is the reference: see the workflow above.
+- **Not done yet**: no post-quantum signature is implemented. Relay rules, activation and the wallet are not covered.
 
-Le détail, les chiffres et les sources sont dans [`finding.md`](finding.md).
+Details, figures and sources are in [`finding.md`](finding.md).
 
-## Références
+## References
 
 - [BIP-360, Pay-to-Merkle-Root](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki)
-- [BIP-361, migration post-quantique et extinction des signatures historiques](https://github.com/bitcoin/bips/blob/master/bip-0361.mediawiki)
+- [BIP-361, Post Quantum Migration and Legacy Signature Sunset](https://github.com/bitcoin/bips/blob/master/bip-0361.mediawiki)
 - [Bitcoin Core](https://github.com/bitcoin/bitcoin)
